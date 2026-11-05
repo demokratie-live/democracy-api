@@ -23,6 +23,48 @@ const calculateResendTime = ({
     Math.min(expires, latestCodeTime + (ms(CONFIG.SMS_VERIFICATION_CODE_RESEND_BASETIME) / 1000) ** codesCount * 1000),
   );
 
+// Verifications are read and written through the native collection: the shared
+// schema has no attempts field, mongoose would strip it on save or update.
+type VerificationEntry = {
+  deviceHash?: string;
+  oldPhoneHash?: string;
+  codes?: { code: string; time: Date; SMSID?: string | null }[];
+  expires: Date;
+  attempts?: number;
+};
+type VerificationDoc = { phoneHash: string; verifications?: VerificationEntry[] };
+type VerificationCollection = {
+  findOne(filter: object): Promise<VerificationDoc | null>;
+  insertOne(doc: object): Promise<unknown>;
+  updateOne(filter: object, update: object, options?: object): Promise<{ modifiedCount: number }>;
+  findOneAndUpdate(filter: object, update: object, options: object): Promise<{ value: VerificationDoc | null }>;
+};
+const verificationCollection = (model: { collection: unknown }) => model.collection as VerificationCollection;
+
+const isLocked = ({ attempts }: VerificationEntry) => (attempts || 0) >= CONFIG.SMS_VERIFICATION_CODE_MAX_ATTEMPTS;
+
+const findActiveVerification = (doc: VerificationDoc | null, deviceHash: string, now: Date) =>
+  doc?.verifications?.find((entry) => entry.deviceHash === deviceHash && now < new Date(entry.expires));
+
+// Verification entries have no _id, device and expiry identify one
+const entryMatch = ({ deviceHash, expires }: VerificationEntry, extra: Record<string, unknown> = {}) => ({
+  $elemMatch: { deviceHash, expires, ...extra },
+});
+
+const waitResponse = (entry: VerificationEntry) => {
+  const latestCode = entry.codes?.reduce((max, p) => (p.time > max.time ? p : max), entry.codes[0]);
+  return {
+    reason: 'You have to wait till you can request another Code',
+    resendTime: calculateResendTime({
+      latestCodeTime: latestCode ? new Date(latestCode.time).getTime() : Date.now(),
+      codesCount: entry.codes?.length || 0,
+      expires: new Date(entry.expires).getTime(),
+    }),
+    expireTime: entry.expires,
+    succeeded: false,
+  };
+};
+
 const DeviceApi: Resolvers = {
   Query: {
     notificationSettings: async (_parent, args, { device }) => {
@@ -89,27 +131,35 @@ const DeviceApi: Resolvers = {
         };
       }
 
-      let verification = await VerificationModel.findOne({
-        phoneHash: newPhoneDBHash,
-      });
-      if (!verification) {
-        verification = new VerificationModel({
-          phoneHash: newPhoneDBHash,
-        });
-      }
+      const verifications = verificationCollection(VerificationModel);
+      const now = new Date();
+      let verification = await verifications.findOne({ phoneHash: newPhoneDBHash });
 
       // Genrate Code
       const minVal = 100000;
       const maxVal = 999999;
 
-      let code: string = (Math.floor(Math.random() * (maxVal - minVal + 1)) + minVal).toString();
+      let code: string = crypto.randomInt(minVal, maxVal + 1).toString();
       if (CONFIG.SMS_SIMULATE) {
         code = '000000';
       }
 
-      const now = new Date();
-      // Check if there is still a valid Code
-      const activeCode = verification.verifications?.find(({ expires }) => now < new Date(expires));
+      // Send the reserved code, a failed request removes the reservation again
+      const deliverCode = async (entry: VerificationEntry, index: number, rollback: object) => {
+        const filter = { phoneHash: newPhoneDBHash, verifications: entryMatch(entry) };
+        try {
+          const { status, SMSID } = await sendSMS(newPhone, code);
+          await verifications.updateOne(filter, { $set: { [`verifications.$.codes.${index}.SMSID`]: SMSID } });
+          return status;
+        } catch (error) {
+          logger.error(error);
+          await verifications.updateOne(filter, rollback);
+          return false;
+        }
+      };
+
+      // Check if there is still a valid Code for this device
+      const activeCode = findActiveVerification(verification, device.deviceHash, now);
       if (activeCode) {
         // ***********
         // Resend Code
@@ -121,18 +171,10 @@ const DeviceApi: Resolvers = {
         // Check code time
         if (
           latestCode &&
-          latestCode.time.getTime() + ms(CONFIG.SMS_VERIFICATION_CODE_RESEND_BASETIME) ** codesCount >= now.getTime()
+          new Date(latestCode.time).getTime() + ms(CONFIG.SMS_VERIFICATION_CODE_RESEND_BASETIME) ** codesCount >=
+            now.getTime()
         ) {
-          return {
-            reason: 'You have to wait till you can request another Code',
-            resendTime: calculateResendTime({
-              latestCodeTime: latestCode.time.getTime(),
-              codesCount,
-              expires: new Date(activeCode.expires).getTime(),
-            }),
-            expireTime: activeCode.expires,
-            succeeded: false,
-          };
+          return waitResponse(activeCode);
         }
 
         // Validate that the Number has recieved the Code
@@ -148,40 +190,97 @@ const DeviceApi: Resolvers = {
           console.error('SMS ERROR', latestCode, smsstatus);
         }
 
-        // Send SMS
-        const { status, SMSID } = await sendSMS(newPhone, code);
+        if (!isLocked(activeCode)) {
+          // Add the code only if no parallel request added one meanwhile
+          const { modifiedCount } = await verifications.updateOne(
+            { phoneHash: newPhoneDBHash, verifications: entryMatch(activeCode, { codes: { $size: codesCount } }) },
+            { $push: { 'verifications.$.codes': { code, time: now, SMSID: null } }, $set: { updatedAt: now } },
+          );
+          if (!modifiedCount) {
+            return waitResponse(activeCode);
+          }
 
-        activeCode.codes?.push({
-          code,
-          time: now,
-          SMSID,
-        });
-        await verification.save();
+          // Send SMS
+          const status = await deliverCode(activeCode, codesCount, {
+            $pull: { 'verifications.$.codes': { code, time: now } },
+          });
 
-        // Check Status here to make sure the Verification request is saved
-        if (!status) {
+          // Check Status here to make sure the Verification request is saved
+          if (!status) {
+            return {
+              reason: 'Could not send SMS to given newPhone',
+              succeeded: false,
+            };
+          }
+
           return {
-            reason: 'Could not send SMS to given newPhone',
-            succeeded: false,
+            succeeded: true,
+            resendTime: calculateResendTime({
+              latestCodeTime: now.getTime(),
+              codesCount: codesCount + 1,
+              expires: new Date(activeCode.expires).getTime(),
+            }),
+            expireTime: activeCode.expires,
           };
         }
 
-        return {
-          succeeded: true,
-          resendTime: calculateResendTime({
-            latestCodeTime: now.getTime(),
-            codesCount: codesCount + 1,
-            expires: new Date(activeCode.expires).getTime(),
-          }),
-          expireTime: activeCode.expires,
-        };
+        // Locked by failed attempts: close it and start a new verification
+        await verifications.updateOne(
+          { phoneHash: newPhoneDBHash, verifications: entryMatch(activeCode) },
+          { $set: { 'verifications.$.expires': now, updatedAt: now } },
+        );
+        verification = await verifications.findOne({ phoneHash: newPhoneDBHash });
         // ***********
         // Resend Code
         // ********END
       }
 
+      // Code expiretime
+      const expires = new Date(now.getTime() + ms(CONFIG.SMS_VERIFICATION_CODE_TTL));
+      const entry: VerificationEntry = {
+        deviceHash: device.deviceHash,
+        oldPhoneHash: oldPhoneDBHash || '',
+        codes: [{ code, time: now, SMSID: null }],
+        expires,
+        attempts: 0,
+      };
+      if (!verification) {
+        try {
+          await verifications.insertOne({
+            phoneHash: newPhoneDBHash,
+            verifications: [],
+            createdAt: now,
+            updatedAt: now,
+            __v: 0,
+          });
+        } catch (error) {
+          // Created by a parallel request
+          if ((error as { code?: number }).code !== 11000) {
+            throw error;
+          }
+        }
+      }
+      // Add the verification only if no parallel request added one for this device
+      const { modifiedCount } = await verifications.updateOne(
+        {
+          phoneHash: newPhoneDBHash,
+          verifications: { $not: { $elemMatch: { deviceHash: device.deviceHash, expires: { $gt: now } } } },
+        },
+        { $push: { verifications: entry }, $set: { updatedAt: now } },
+      );
+      if (!modifiedCount) {
+        const current = findActiveVerification(
+          await verifications.findOne({ phoneHash: newPhoneDBHash }),
+          device.deviceHash,
+          now,
+        );
+        return current ? waitResponse(current) : { reason: 'Could not send SMS to given newPhone', succeeded: false };
+      }
+
       // Send SMS
-      const { status, SMSID } = await sendSMS(newPhone, code);
+      const status = await deliverCode(entry, 0, {
+        $pull: { verifications: { deviceHash: entry.deviceHash, expires: entry.expires } },
+      });
 
       // Allow to create new user based on last usage
       const verificationPhone = await PhoneModel.findOne({
@@ -195,16 +294,6 @@ const DeviceApi: Resolvers = {
         // Older then 6 Months
         allowNewUser = true;
       }
-
-      // Code expiretime
-      const expires = new Date(now.getTime() + ms(CONFIG.SMS_VERIFICATION_CODE_TTL));
-      verification.verifications?.push({
-        deviceHash: device.deviceHash,
-        oldPhoneHash: oldPhoneDBHash || '',
-        codes: [{ code, time: now, SMSID }],
-        expires,
-      });
-      await verification.save();
 
       // Check Status here to make sure the Verification request is saved
       if (!status) {
@@ -244,8 +333,9 @@ const DeviceApi: Resolvers = {
       }
 
       const newPhoneDBHash = crypto.createHash('sha256').update(newPhoneHash).digest('hex');
+      const verificationsCollection = verificationCollection(VerificationModel);
       // Find Verification
-      const verifications = await VerificationModel.findOne({
+      const verifications = await verificationsCollection.findOne({
         phoneHash: newPhoneDBHash,
       });
       if (!verifications) {
@@ -255,24 +345,38 @@ const DeviceApi: Resolvers = {
         };
       }
 
-      // Find Code
+      // Find the open verification of this device
       const now = new Date();
-      const verification = verifications.verifications?.find(
-        ({ expires, codes }) => now < expires && codes?.find(({ code: dbCode }) => code === dbCode),
-      );
-
-      // Code valid?
-      if (!verification) {
+      const activeVerification = findActiveVerification(verifications, device.deviceHash, now);
+      if (!activeVerification || isLocked(activeVerification)) {
         return {
           reason: 'Invalid Code or Code expired',
           succeeded: false,
         };
       }
 
-      // Check device
-      if (device.deviceHash !== verification.deviceHash) {
+      // Count the attempt before the code is compared, so parallel requests
+      // cannot try more codes than allowed
+      const counted = await verificationsCollection.findOneAndUpdate(
+        {
+          phoneHash: newPhoneDBHash,
+          verifications: entryMatch(activeVerification, {
+            attempts: { $not: { $gte: CONFIG.SMS_VERIFICATION_CODE_MAX_ATTEMPTS } },
+          }),
+        },
+        { $inc: { 'verifications.$.attempts': 1 } },
+        { returnDocument: 'after' },
+      );
+      const verification = counted.value?.verifications?.find(
+        ({ deviceHash, expires }) =>
+          deviceHash === activeVerification.deviceHash &&
+          new Date(expires).getTime() === new Date(activeVerification.expires).getTime(),
+      );
+
+      // Code valid?
+      if (!verification || !verification.codes?.some(({ code: dbCode }) => code === dbCode)) {
         return {
-          reason: 'Code requested from another Device',
+          reason: 'Invalid Code or Code expired',
           succeeded: false,
         };
       }
@@ -288,14 +392,17 @@ const DeviceApi: Resolvers = {
         };
       }
 
-      // Invalidate Code
-      verifications.verifications = verifications.verifications?.map((obj) => {
-        if (obj._id === verification._id) {
-          obj.expires = now;
-        }
-        return obj;
-      });
-      await verifications.save();
+      // Invalidate Code, only one request can use it
+      const { modifiedCount } = await verificationsCollection.updateOne(
+        { phoneHash: newPhoneDBHash, verifications: entryMatch(verification) },
+        { $set: { 'verifications.$.expires': now, updatedAt: now } },
+      );
+      if (!modifiedCount) {
+        return {
+          reason: 'Invalid Code or Code expired',
+          succeeded: false,
+        };
+      }
 
       // New Phone
       let newPhone = await PhoneModel.findOne({

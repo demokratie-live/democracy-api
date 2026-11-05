@@ -87,6 +87,7 @@
     "globals": "^16.0.0",
     "husky": "^8.0.3",
     "lint-staged": "^15.2.11",
+    "mongodb-memory-server-core": "^11.3.0",
     "prettier": "^3.2.5",
     "knip": "^5.39.4",
     "standard-version": "^9.5.0",
