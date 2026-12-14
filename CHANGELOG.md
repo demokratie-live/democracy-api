@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 0.2.83-alpha-claude-fix-verification-attempts-38934b.0 (2026-12-14)
+
+
+### Bug Fixes
+
+* **verification:** keep one open verification per number ([23ba8f9](https://github.com/demokratie-live/democracy-api/commit/23ba8f92a6252cf2d7b72091099b742f202d012d))
+
 ### 0.2.82 (2026-11-04)
 
 
