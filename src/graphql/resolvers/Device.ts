@@ -147,15 +147,19 @@ const DeviceApi: Resolvers = {
       // Send the reserved code, a failed request removes the reservation again
       const deliverCode = async (entry: VerificationEntry, index: number, rollback: object) => {
         const filter = { phoneHash: newPhoneDBHash, verifications: entryMatch(entry) };
+        let sent: { status: boolean; SMSID: string };
         try {
-          const { status, SMSID } = await sendSMS(newPhone, code);
-          await verifications.updateOne(filter, { $set: { [`verifications.$.codes.${index}.SMSID`]: SMSID } });
-          return status;
+          sent = await sendSMS(newPhone, code);
         } catch (error) {
           logger.error(error);
           await verifications.updateOne(filter, rollback);
           return false;
         }
+        // The SMS is out, keep the code even if storing the SMS id fails
+        await verifications
+          .updateOne(filter, { $set: { [`verifications.$.codes.${index}.SMSID`]: sent.SMSID } })
+          .catch((error) => logger.error(error));
+        return sent.status;
       };
 
       // Check if there is still a valid Code for this device

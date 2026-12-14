@@ -231,4 +231,42 @@ describe('Device verification', () => {
     expect(result.succeeded).toBe(true);
     expect(await verify(device, code!)).toEqual({ succeeded: true });
   });
+
+  it('counts attempts on an open verification from before the limit existed', async () => {
+    const device = await createDevice('device-a');
+    const collection = VerificationModel.collection as unknown as { insertOne(doc: object): Promise<unknown> };
+    await collection.insertOne({
+      phoneHash,
+      verifications: [
+        {
+          deviceHash: (device as { deviceHash: string }).deviceHash,
+          oldPhoneHash: '',
+          codes: [{ code: '123456', time: new Date(), SMSID: 'old' }],
+          expires: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+        },
+      ],
+    });
+
+    for (let i = 1; i <= 5; i += 1) {
+      expect((await verify(device, wrongCode('123456', i))).succeeded).toBe(false);
+    }
+
+    expect((await verify(device, '123456')).succeeded).toBe(false);
+    expect((await rawEntries())[0].attempts).toBe(5);
+  });
+
+  it('keeps a sent code when storing the SMS id fails', async () => {
+    const device = await createDevice('device-a');
+    const collection = VerificationModel.collection as unknown as { updateOne: (...args: unknown[]) => unknown };
+    (sendSMS as Mock).mockImplementationOnce(async () => {
+      vi.spyOn(collection, 'updateOne').mockRejectedValueOnce(new Error('db'));
+      return { status: true, SMSID: 'sms-id' };
+    });
+
+    const { result, code } = await askCode(device);
+    vi.restoreAllMocks();
+
+    expect(result.succeeded).toBe(true);
+    expect(await verify(device, code!)).toEqual({ succeeded: true });
+  });
 });
