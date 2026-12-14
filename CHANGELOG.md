@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 0.2.83 (2026-12-14)
+
+
+### Bug Fixes
+
+* **verification:** limit SMS code attempts ([#38](https://github.com/demokratie-live/democracy-api/issues/38)) ([4b8d0cc](https://github.com/demokratie-live/democracy-api/commit/4b8d0cc073853820aa8580ebc4d152cc5f195533))
+
 ### 0.2.83-alpha-claude-fix-verification-attempts-38934b.0 (2026-12-14)
 
 
