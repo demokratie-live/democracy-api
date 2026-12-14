@@ -133,7 +133,7 @@ const DeviceApi: Resolvers = {
 
       const verifications = verificationCollection(VerificationModel);
       const now = new Date();
-      let verification = await verifications.findOne({ phoneHash: newPhoneDBHash });
+      const verification = await verifications.findOne({ phoneHash: newPhoneDBHash });
 
       // Genrate Code
       const minVal = 100000;
@@ -194,46 +194,41 @@ const DeviceApi: Resolvers = {
           console.error('SMS ERROR', latestCode, smsstatus);
         }
 
-        if (!isLocked(activeCode)) {
-          // Add the code only if no parallel request added one meanwhile
-          const { modifiedCount } = await verifications.updateOne(
-            { phoneHash: newPhoneDBHash, verifications: entryMatch(activeCode, { codes: { $size: codesCount } }) },
-            { $push: { 'verifications.$.codes': { code, time: now, SMSID: null } }, $set: { updatedAt: now } },
-          );
-          if (!modifiedCount) {
-            return waitResponse(activeCode);
-          }
+        // Add the code only if no parallel request added one meanwhile,
+        // a locked verification gets its attempts back with the new code
+        const { modifiedCount } = await verifications.updateOne(
+          { phoneHash: newPhoneDBHash, verifications: entryMatch(activeCode, { codes: { $size: codesCount } }) },
+          {
+            $push: { 'verifications.$.codes': { code, time: now, SMSID: null } },
+            $set: { updatedAt: now, ...(isLocked(activeCode) ? { 'verifications.$.attempts': 0 } : {}) },
+          },
+        );
+        if (!modifiedCount) {
+          return waitResponse(activeCode);
+        }
 
-          // Send SMS
-          const status = await deliverCode(activeCode, codesCount, {
-            $pull: { 'verifications.$.codes': { code, time: now } },
-          });
+        // Send SMS
+        const status = await deliverCode(activeCode, codesCount, {
+          $pull: { 'verifications.$.codes': { code, time: now } },
+        });
 
-          // Check Status here to make sure the Verification request is saved
-          if (!status) {
-            return {
-              reason: 'Could not send SMS to given newPhone',
-              succeeded: false,
-            };
-          }
-
+        // Check Status here to make sure the Verification request is saved
+        if (!status) {
           return {
-            succeeded: true,
-            resendTime: calculateResendTime({
-              latestCodeTime: now.getTime(),
-              codesCount: codesCount + 1,
-              expires: new Date(activeCode.expires).getTime(),
-            }),
-            expireTime: activeCode.expires,
+            reason: 'Could not send SMS to given newPhone',
+            succeeded: false,
           };
         }
 
-        // Locked by failed attempts: close it and start a new verification
-        await verifications.updateOne(
-          { phoneHash: newPhoneDBHash, verifications: entryMatch(activeCode) },
-          { $set: { 'verifications.$.expires': now, updatedAt: now } },
-        );
-        verification = await verifications.findOne({ phoneHash: newPhoneDBHash });
+        return {
+          succeeded: true,
+          resendTime: calculateResendTime({
+            latestCodeTime: now.getTime(),
+            codesCount: codesCount + 1,
+            expires: new Date(activeCode.expires).getTime(),
+          }),
+          expireTime: activeCode.expires,
+        };
         // ***********
         // Resend Code
         // ********END
@@ -264,21 +259,30 @@ const DeviceApi: Resolvers = {
           }
         }
       }
-      // Add the verification only if no parallel request added one for this device
+      // Add the verification only if the number has no open one, also not from
+      // another device, so a new device hash does not trigger another SMS
       const { modifiedCount } = await verifications.updateOne(
         {
           phoneHash: newPhoneDBHash,
-          verifications: { $not: { $elemMatch: { deviceHash: device.deviceHash, expires: { $gt: now } } } },
+          verifications: { $not: { $elemMatch: { expires: { $gt: now } } } },
         },
         { $push: { verifications: entry }, $set: { updatedAt: now } },
       );
       if (!modifiedCount) {
-        const current = findActiveVerification(
-          await verifications.findOne({ phoneHash: newPhoneDBHash }),
-          device.deviceHash,
-          now,
-        );
-        return current ? waitResponse(current) : { reason: 'Could not send SMS to given newPhone', succeeded: false };
+        const current = await verifications.findOne({ phoneHash: newPhoneDBHash });
+        const own = findActiveVerification(current, device.deviceHash, now);
+        if (own) {
+          return waitResponse(own);
+        }
+        const other = current?.verifications?.find(({ expires }) => now < new Date(expires));
+        return other
+          ? {
+              reason: 'You have to wait till you can request another Code',
+              resendTime: other.expires,
+              expireTime: other.expires,
+              succeeded: false,
+            }
+          : { reason: 'Could not send SMS to given newPhone', succeeded: false };
       }
 
       // Send SMS

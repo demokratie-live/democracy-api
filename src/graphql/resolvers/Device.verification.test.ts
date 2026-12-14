@@ -166,6 +166,10 @@ describe('Device verification', () => {
     const fresh = await askCode(device);
 
     expect(fresh.result.succeeded).toBe(true);
+    const entries = await rawEntries();
+    expect(entries).toHaveLength(1);
+    expect(entries[0].codes).toHaveLength(2);
+    expect(entries[0].attempts).toBe(0);
     expect(await verify(device, fresh.code!)).toEqual({ succeeded: true });
   });
 
@@ -184,21 +188,40 @@ describe('Device verification', () => {
     expect(result.expireTime).toBeDefined();
   });
 
-  it('does not attach a resend to the verification of another device', async () => {
+  it('lets another device wait while the number has an open verification', async () => {
     const deviceA = await createDevice('device-a');
     const deviceB = await createDevice('device-b');
     const a = await askCode(deviceA);
     const b = await askCode(deviceB);
 
-    expect(b.result.succeeded).toBe(true);
+    expect(b.code).toBeUndefined();
+    expect(b.result).toEqual({
+      reason: 'You have to wait till you can request another Code',
+      resendTime: a.result.expireTime,
+      expireTime: a.result.expireTime,
+      succeeded: false,
+    });
     const entries = await rawEntries();
-    expect(entries).toHaveLength(2);
-    expect(entries.map(({ codes }) => codes.length)).toEqual([1, 1]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].codes).toHaveLength(1);
 
     // B cannot use or burn the code of A
-    expect((await verify(deviceB, a.code!)).succeeded).toBe(a.code === b.code);
+    expect((await verify(deviceB, a.code!)).succeeded).toBe(false);
     expect((await rawEntries())[0].attempts).toBe(0);
     expect(await verify(deviceA, a.code!)).toEqual({ succeeded: true });
+  });
+
+  it('sends no further SMS to a number from parallel requests of new devices', async () => {
+    const devices = await Promise.all(Array.from({ length: 5 }, (_, i) => createDevice(`device-${i}`)));
+    (sendSMS as Mock).mockClear();
+
+    const results = await Promise.all(
+      devices.map((device) => requestCode(null, { newPhone: PHONE_NUMBER }, context(device))),
+    );
+
+    expect(results.filter(({ succeeded }) => succeeded)).toHaveLength(1);
+    expect(sendSMS).toHaveBeenCalledTimes(1);
+    expect(await rawEntries()).toHaveLength(1);
   });
 
   it('creates only one verification for parallel code requests of one device', async () => {
