@@ -21,6 +21,12 @@ describe('Device GraphQL API', () => {
     await disconnectDB();
   });
   it('should add a token to a device', async () => {
+    // Push is opt-in: the device has to switch it on first
+    await axios.post(
+      GRAPHQL_API_URL,
+      { query: 'mutation { updateNotificationSettings(enabled: true, outcomePushs: true) { enabled } }' },
+      { headers: { version: '1.6.0', 'x-device-hash': xDeviceHash } },
+    );
     const response = await axios.post(
       GRAPHQL_API_URL,
       {
@@ -33,13 +39,14 @@ describe('Device GraphQL API', () => {
         }
       `,
         variables: {
-          token: '1234567890',
+          token: 'a'.repeat(64),
           os: 'ios',
         },
       },
       {
         headers: {
-          version: '1.5.5',
+          // Only versions after 1.5.13 ask before they register a token
+          version: '1.6.0',
           'x-device-hash': xDeviceHash,
         },
       },

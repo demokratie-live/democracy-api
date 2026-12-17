@@ -42,7 +42,10 @@ export default `
     requestCode(newPhone: String!, oldPhoneHash: String): CodeResult!
     requestVerification(code: String!, newPhoneHash: String!, newUser: Boolean): VerificationResult!
 
+    ${/* Push is opt-in: the app sends its token only after the user switched push on. os: ios | android */ ''}
     addToken(token: String!, os: String!): TokenResult!
+    ${/* Deletes this installation's push tokens and queued pushes (push switched off, permission gone) */ ''}
+    removeToken: TokenResult!
     
     ${/* DEPRECATED newVote & newPreperation: <= 1.22 Notification Settings */ ''}
     updateNotificationSettings(

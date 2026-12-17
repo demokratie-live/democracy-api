@@ -39,6 +39,7 @@ export const permissions = shield(
       requestCode: isLoggedin,
       requestVerification: isLoggedin,
       addToken: isLoggedin,
+      removeToken: isLoggedin,
       updateNotificationSettings: isLoggedin,
       toggleNotification: isLoggedin,
       finishSearch: isLoggedin,

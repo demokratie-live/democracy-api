@@ -424,6 +424,7 @@ export type Mutation = {
   finishSearch: SearchTerm;
   increaseActivity?: Maybe<ActivityIndex>;
   requestCode: CodeResult;
+  removeToken: TokenResult;
   requestVerification: VerificationResult;
   signUp?: Maybe<Auth>;
   toggleNotification?: Maybe<Procedure>;
@@ -1144,6 +1145,7 @@ export type MutationResolvers<
     ContextType,
     RequireFields<MutationRequestCodeArgs, 'newPhone'>
   >;
+  removeToken?: Resolver<ResolversTypes['TokenResult'], ParentType, ContextType>;
   requestVerification?: Resolver<
     ResolversTypes['VerificationResult'],
     ParentType,

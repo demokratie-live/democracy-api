@@ -18,27 +18,6 @@ const recommendedConfigs = {
   DB_URL: process.env.DB_URL || 'mongodb://localhost/democracy',
   ELASTICSEARCH_URL: process.env.ELASTICSEARCH_URL || 'elasticsearch',
   BUNDESTAGIO_SERVER_URL: process.env.BUNDESTAGIO_SERVER_URL || 'http://localhost:4000/',
-  APN_TOPIC: ((): string => {
-    switch (process.env.STAGE) {
-      case 'dev':
-        return 'de.democracy-deutschland.clientapp.new';
-      case 'internal':
-        return 'de.democracy-deutschland.clientapp.internal';
-      case 'alpha':
-        return 'de.democracy-deutschland.clientapp.alpha';
-      case 'beta':
-        return 'de.democracy-deutschland.clientapp.beta';
-      case 'production':
-        return 'de.democracy-deutschland.clientapp';
-      default:
-        console.error('ERROR: no STAGE defined!');
-        return 'de.democracy-deutschland.clientapp';
-    }
-  })(),
-  NOTIFICATION_ANDROID_SERVER_KEY: process.env.NOTIFICATION_ANDROID_SERVER_KEY || null,
-  APPLE_APN_KEY: process.env.APPLE_APN_KEY || null,
-  APPLE_APN_KEY_ID: process.env.APPLE_APN_KEY_ID || null,
-  APPLE_TEAMID: process.env.APPLE_TEAMID || null,
   // ...humanconnection,
   ...cronjobConfig,
 };
