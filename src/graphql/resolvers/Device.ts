@@ -528,28 +528,37 @@ const DeviceApi: Resolvers = {
       // (or with the system permission denied), and a newer app would then register a token for it.
       const enabledByUser = enabled === true && !supportsOptIn(version) ? undefined : enabled;
 
-      device.notificationSettings = {
-        ...device.notificationSettings,
-        ..._.omitBy(
-          {
-            enabled: enabledByUser,
-            disableUntil,
-            procedures,
-            tags,
-            newVote,
-            newPreperation,
-            // traversal of old settings -> new settings
-            conferenceWeekPushs,
-            voteConferenceWeekPushs: newVote && !voteConferenceWeekPushs ? newVote : voteConferenceWeekPushs,
-            voteTOP100Pushs: newPreperation && !voteTOP100Pushs ? newPreperation : voteTOP100Pushs,
-            // new setting
-            outcomePushs,
-          },
-          _.isNil,
-        ),
-      };
+      const changes = _.omitBy(
+        {
+          enabled: enabledByUser,
+          disableUntil,
+          procedures,
+          tags,
+          newVote,
+          newPreperation,
+          // traversal of old settings -> new settings
+          conferenceWeekPushs,
+          voteConferenceWeekPushs: newVote && !voteConferenceWeekPushs ? newVote : voteConferenceWeekPushs,
+          voteTOP100Pushs: newPreperation && !voteTOP100Pushs ? newPreperation : voteTOP100Pushs,
+          // new setting
+          outcomePushs,
+        },
+        _.isNil,
+      );
 
-      await device.save();
+      // Only the fields sent, atomically: a parallel request (e.g. another switch while push is being
+      // switched off) must not write back the older state it loaded.
+      if (Object.keys(changes).length > 0) {
+        await DeviceModel.updateOne(
+          { _id: device._id, notificationSettings: { $not: { $type: 'object' } } },
+          { $set: { notificationSettings: {} } },
+        );
+        await DeviceModel.updateOne(
+          { _id: device._id },
+          { $set: _.mapKeys(changes, (_value, key) => `notificationSettings.${key}`) },
+        );
+        device = (await DeviceModel.findById(device._id)) ?? device;
+      }
 
       // Push switched off: no token stays on the server (the app also calls removeToken).
       if (enabled === false) {

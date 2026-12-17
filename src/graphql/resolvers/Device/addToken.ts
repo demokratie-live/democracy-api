@@ -24,21 +24,27 @@ export const addToken: Resolvers['Mutation']['addToken'] = async (
     return { succeeded: false };
   }
 
+  // One token per installation: a new token replaces the previous one. Atomic on "push on", because
+  // `device` was loaded at the start of the request and a parallel switch-off must win.
+  const stored = await DeviceModel.updateOne(
+    { _id: device._id, 'notificationSettings.enabled': true },
+    { $set: { pushTokens: [{ token, os }] } },
+  );
+  if (stored.n === 0) {
+    return { succeeded: false };
+  }
+
   // A token belongs to one installation. If another device still has it (reinstall, restored
   // backup), it moves here, and pushes queued for the other device are dropped.
   const moved = await DeviceModel.updateMany(
     { _id: { $ne: device._id }, 'pushTokens.token': token },
     { $pull: { pushTokens: { token } } },
   );
-  // One token per installation: a new token replaces the previous one.
   const replaced = device.pushTokens.map((pushToken) => pushToken.token).filter((old) => old !== token);
   const dropQueued = moved.nModified > 0 ? [...replaced, token] : replaced;
   if (dropQueued.length > 0) {
     await PushNotificationModel.deleteMany({ token: { $in: dropQueued } });
   }
-
-  device.pushTokens = [{ token, os }];
-  await device.save();
 
   return { succeeded: true };
 };

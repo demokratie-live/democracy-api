@@ -117,6 +117,14 @@ describe('push tokens', () => {
       expect((await reload(device)).pushTokens).toHaveLength(0);
     });
 
+    it('loses against a parallel switch-off (device loaded before it)', async () => {
+      const device = await createDevice('a');
+      await DeviceModel.updateOne({ _id: device._id }, { $set: { 'notificationSettings.enabled': false } });
+      const result = await addToken(null, { token: IOS_TOKEN, os: 'ios' }, context(device));
+      expect(result.succeeded).toBe(false);
+      expect((await reload(device)).pushTokens).toHaveLength(0);
+    });
+
     it('replaces the previous token and drops what was queued for it', async () => {
       const device = await createDevice('a');
       await addToken(null, { token: IOS_TOKEN, os: 'ios' }, context(device));
@@ -198,6 +206,17 @@ describe('push tokens', () => {
       expect(result.enabled).toBe(true);
       expect(result.outcomePushs).toBe(true);
       expect(result.procedures).toEqual([]);
+    });
+
+    it('does not write back an older state it loaded (parallel switch-off)', async () => {
+      const device = await createDevice('a', {
+        notificationSettings: { ...PUSH_OFF, enabled: true, outcomePushs: true },
+      });
+      await DeviceModel.updateOne({ _id: device._id }, { $set: { 'notificationSettings.enabled': false } });
+      await updateNotificationSettings(null, { voteTOP100Pushs: true }, context(device));
+      const saved = await reload(device);
+      expect(saved.notificationSettings.enabled).toBe(false);
+      expect(saved.notificationSettings.voteTOP100Pushs).toBe(true);
     });
 
     it('keeps the token when only a single kind is switched', async () => {
