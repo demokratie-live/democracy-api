@@ -178,6 +178,28 @@ describe('push tokens', () => {
       expect(await queuedTokens()).toEqual([]);
     });
 
+    it('lets only app versions that ask first switch push on', async () => {
+      const device = await createDevice('a', { notificationSettings: { ...PUSH_OFF } });
+      await updateNotificationSettings(null, { enabled: true, outcomePushs: true }, context(device, '1.5.13'));
+      expect((await reload(device)).notificationSettings.enabled).toBe(false);
+      await updateNotificationSettings(null, { enabled: true }, context(device));
+      expect((await reload(device)).notificationSettings.enabled).toBe(true);
+      await updateNotificationSettings(null, { enabled: false }, context(device, '1.5.13'));
+      expect((await reload(device)).notificationSettings.enabled).toBe(false);
+    });
+
+    it('switches outcomes on for a user without a verified phone', async () => {
+      const device = await createDevice('a', { notificationSettings: { ...PUSH_OFF } });
+      const result = await updateNotificationSettings(
+        null,
+        { enabled: true, outcomePushs: true, outcomePushsEnableOld: true },
+        context(device),
+      );
+      expect(result.enabled).toBe(true);
+      expect(result.outcomePushs).toBe(true);
+      expect(result.procedures).toEqual([]);
+    });
+
     it('keeps the token when only a single kind is switched', async () => {
       const device = await createDevice('a', {
         pushTokens: [{ token: IOS_TOKEN, os: 'ios' }],

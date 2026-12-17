@@ -9,7 +9,7 @@ import { Resolvers, NotificationSettings } from '../../generated/graphql';
 import { logger } from '../../services/logger';
 import { addToken } from './Device/addToken';
 import { removeToken } from './Device/removeToken';
-import { clearPushTokens } from './Device/pushTokens';
+import { clearPushTokens, supportsOptIn } from './Device/pushTokens';
 import { isPhoneNumberValid } from '../../utils/validatePhone';
 
 const calculateResendTime = ({
@@ -501,7 +501,7 @@ const DeviceApi: Resolvers = {
         outcomePushs,
         outcomePushsEnableOld,
       },
-      { phone, device, DeviceModel, VoteModel, PushNotificationModel },
+      { phone, device, version, DeviceModel, VoteModel, PushNotificationModel },
     ) => {
       logger.graphql(
         'Device.mutation.updateNotificationSettings',
@@ -524,11 +524,15 @@ const DeviceApi: Resolvers = {
         },
       );
 
+      // Only app versions that ask first may switch push on: older ones switched it on without asking
+      // (or with the system permission denied), and a newer app would then register a token for it.
+      const enabledByUser = enabled === true && !supportsOptIn(version) ? undefined : enabled;
+
       device.notificationSettings = {
         ...device.notificationSettings,
         ..._.omitBy(
           {
-            enabled,
+            enabled: enabledByUser,
             disableUntil,
             procedures,
             tags,
@@ -556,8 +560,9 @@ const DeviceApi: Resolvers = {
       // TODO here we use two write Operations since $addToSet is used
       // to ensure uniqueness of items - this can be done serverside aswell
       // reducing write operations - but required ObjectId comparison
-      if (outcomePushs && outcomePushsEnableOld) {
-        const actor = CONFIG.SMS_VERIFICATION ? phone._id : device._id;
+      // Without a verified phone (with SMS verification) there are no votes to subscribe to.
+      const actor = CONFIG.SMS_VERIFICATION ? phone?._id : device._id;
+      if (outcomePushs && outcomePushsEnableOld && actor) {
         const kind = CONFIG.SMS_VERIFICATION ? 'Phone' : 'Device';
         const votedProcedures = await VoteModel.find({ type: kind, 'voters.voter': actor }, { procedure: 1 });
 
