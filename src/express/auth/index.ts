@@ -5,6 +5,7 @@ import CONFIG from '../../config';
 import { UserModel, DeviceModel, PhoneModel, User, Device, Phone } from '@democracy-deutschland/democracy-common';
 import { ExpressReqContext } from '../../types/graphqlContext';
 import { logger } from '../../services/logger';
+import { PUSH_OFF } from '../../graphql/resolvers/Device/pushTokens';
 
 export const createTokens = async (user: string) => {
   logger.debug('createTokens', { user });
@@ -230,8 +231,9 @@ const authenticate = async (req: ExpressReqContext, res: Response) => {
         device = await DeviceModel.findOne({ deviceHash: hashedDeviceHash });
         // Device
         if (!device) {
-          device = await saveOrFindExisting(new DeviceModel({ deviceHash: hashedDeviceHash }), () =>
-            DeviceModel.findOne({ deviceHash: hashedDeviceHash }).exec(),
+          device = await saveOrFindExisting(
+            new DeviceModel({ deviceHash: hashedDeviceHash, notificationSettings: PUSH_OFF }),
+            () => DeviceModel.findOne({ deviceHash: hashedDeviceHash }).exec(),
           );
         }
 

@@ -8,6 +8,8 @@ import { sendSMS, statusSMS } from '../../services/sms';
 import { Resolvers, NotificationSettings } from '../../generated/graphql';
 import { logger } from '../../services/logger';
 import { addToken } from './Device/addToken';
+import { removeToken } from './Device/removeToken';
+import { clearPushTokens } from './Device/pushTokens';
 import { isPhoneNumberValid } from '../../utils/validatePhone';
 
 const calculateResendTime = ({
@@ -482,6 +484,7 @@ const DeviceApi: Resolvers = {
     },
 
     addToken,
+    removeToken,
 
     updateNotificationSettings: async (
       parent,
@@ -498,7 +501,7 @@ const DeviceApi: Resolvers = {
         outcomePushs,
         outcomePushsEnableOld,
       },
-      { phone, device, DeviceModel, VoteModel },
+      { phone, device, DeviceModel, VoteModel, PushNotificationModel },
     ) => {
       logger.graphql(
         'Device.mutation.updateNotificationSettings',
@@ -543,6 +546,11 @@ const DeviceApi: Resolvers = {
       };
 
       await device.save();
+
+      // Push switched off: no token stays on the server (the app also calls removeToken).
+      if (enabled === false) {
+        await clearPushTokens(device, PushNotificationModel);
+      }
 
       // Enable all old Procedures to be pushed
       // TODO here we use two write Operations since $addToSet is used

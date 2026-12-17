@@ -33,13 +33,14 @@ describe('Device GraphQL API', () => {
         }
       `,
         variables: {
-          token: '1234567890',
+          token: 'a'.repeat(64),
           os: 'ios',
         },
       },
       {
         headers: {
-          version: '1.5.5',
+          // Only versions after 1.5.13 ask before they register a token
+          version: '1.6.0',
           'x-device-hash': xDeviceHash,
         },
       },

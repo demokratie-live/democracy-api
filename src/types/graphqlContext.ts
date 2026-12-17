@@ -13,6 +13,7 @@ import {
   VerificationModel,
   PhoneModel,
   Phone,
+  PushNotificationModel,
 } from '@democracy-deutschland/democracy-common';
 
 export interface GraphQlContext {
@@ -25,6 +26,7 @@ export interface GraphQlContext {
   PhoneModel: typeof PhoneModel;
   VerificationModel: typeof VerificationModel;
   UserModel: typeof UserModel;
+  PushNotificationModel: typeof PushNotificationModel;
   res: Response;
   user: User;
   phone: Phone;

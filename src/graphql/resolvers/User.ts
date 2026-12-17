@@ -6,6 +6,7 @@ import { createTokens, headerToken } from '../../express/auth';
 import CONFIG from '../../config';
 import { Resolvers } from '../../generated/graphql';
 import { logger } from '../../services/logger';
+import { PUSH_OFF } from './Device/pushTokens';
 
 const UserApi: Resolvers = {
   Query: {
@@ -44,6 +45,7 @@ const UserApi: Resolvers = {
       if (!device) {
         device = await DeviceModel.create({
           deviceHash: crypto.createHash('sha256').update(deviceHash).digest('hex'),
+          notificationSettings: PUSH_OFF,
         }).catch((e) => {
           console.log(e);
           throw new Error('Error on save device');
