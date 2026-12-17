@@ -22,7 +22,11 @@ const NEW_VERSION = '1.6.0';
 let mongo: MongoMemoryServer;
 
 const createDevice = (name: string, extra: Record<string, unknown> = {}) =>
-  DeviceModel.create({ deviceHash: crypto.createHash('sha256').update(name).digest('hex'), ...extra });
+  DeviceModel.create({
+    deviceHash: crypto.createHash('sha256').update(name).digest('hex'),
+    notificationSettings: { ...PUSH_OFF, enabled: true },
+    ...extra,
+  });
 
 const reload = (device: Device) => DeviceModel.findById(device._id).then((d) => d!);
 
@@ -102,6 +106,13 @@ describe('push tokens', () => {
     ])('ignores %s', async (_label, args, version) => {
       const device = await createDevice('a');
       const result = await addToken(null, args, context(device, version));
+      expect(result).toEqual({ succeeded: false });
+      expect((await reload(device)).pushTokens).toHaveLength(0);
+    });
+
+    it('ignores a device with push switched off', async () => {
+      const device = await createDevice('a', { notificationSettings: PUSH_OFF });
+      const result = await addToken(null, { token: IOS_TOKEN, os: 'ios' }, context(device));
       expect(result).toEqual({ succeeded: false });
       expect((await reload(device)).pushTokens).toHaveLength(0);
     });

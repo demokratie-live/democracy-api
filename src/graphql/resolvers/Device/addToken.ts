@@ -4,7 +4,8 @@ import { isPlausibleToken, isPushOs, supportsOptIn } from './pushTokens';
 
 /**
  * Registers the push token of this installation. The app calls it only after the user switched push
- * on and the system granted permission, and again when the system issues a new token.
+ * on and the system granted permission, and again when the system issues a new token. A device that
+ * has push switched off gets no token stored, whatever the client does.
  */
 export const addToken: Resolvers['Mutation']['addToken'] = async (
   parent,
@@ -14,7 +15,12 @@ export const addToken: Resolvers['Mutation']['addToken'] = async (
   // Never log the token itself.
   logger.graphql('Device.mutation.addToken', { os }, { version });
 
-  if (!supportsOptIn(version) || !isPushOs(os) || !isPlausibleToken(os, token)) {
+  if (
+    !device.notificationSettings?.enabled ||
+    !supportsOptIn(version) ||
+    !isPushOs(os) ||
+    !isPlausibleToken(os, token)
+  ) {
     return { succeeded: false };
   }
 
